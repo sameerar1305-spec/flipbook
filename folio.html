@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Folio · PDF → Flip Book</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,300..900,0..100&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"></script>
+
+<style>
+  :root {
+    --paper:        #efe6d3;
+    --paper-deep:   #e6dcc4;
+    --paper-warm:   #f5ecda;
+    --ink:          #1a1410;
+    --ink-soft:     #4a3f33;
+    --ink-mute:     #7a6f5f;
+    --oxblood:      #7c2d3a;
+    --oxblood-deep: #5a1f2a;
+    --gold:         #b8893a;
+    --rule:         rgba(26, 20, 16, 0.18);
+
+    --serif: "Fraunces", Georgia, "Times New Roman", serif;
+    --mono:  "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { min-height: 100%; }
+
+  body {
+    font-family: var(--serif);
+    color: var(--ink);
+    background: var(--paper);
+    background-image:
+      radial-gradient(circle at 20% 10%, rgba(184, 137, 58, 0.07), transparent 40%),
+      radial-gradient(circle at 85% 80%, rgba(124, 45, 58, 0.06), transparent 45%),
+      url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.10 0 0 0 0 0.08 0 0 0 0 0.06 0 0 0 0.45 0'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.35'/></svg>");
+    background-attachment: fixed;
+    line-height: 1.55;
+    overflow-x: hidden;
+  }
+
+  /* ────────── Layout ────────── */
+  .frame {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 36px 28px 64px;
+  }
+
+  /* ────────── Masthead ────────── */
+  header.masthead {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    border-bottom: 1px solid var(--rule);
+    padding-bottom: 14px;
+    margin-bottom: 36px;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+  }
+  .brand .mark {
+    font-family: var(--serif);
+    font-weight: 600;
+    font-style: italic;
+    font-size: 32px;
+    letter-spacing: -0.02em;
+    color: var(--oxblood);
+  }
+  .brand .tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.18em;
+    color: var(--ink-mute);
+    border-left: 1px solid var(--rule);
+    padding-left: 14px;
+  }
+  .edition {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    color: var(--ink-mute);
+    text-transform: uppercase;
+  }
+
+  /* ────────── Hero / Title ────────── */
+  .hero {
+    text-align: center;
+    margin: 24px 0 52px;
+    position: relative;
+  }
+  .hero .kicker {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.32em;
+    text-transform: uppercase;
+    color: var(--oxblood);
+    margin-bottom: 16px;
+  }
+  .hero h1 {
+    font-family: var(--serif);
+    font-weight: 300;
+    font-size: clamp(48px, 8vw, 96px);
+    line-height: 0.95;
+    letter-spacing: -0.035em;
+    font-variation-settings: "opsz" 144, "SOFT" 30;
+  }
+  .hero h1 em {
+    font-style: italic;
+    font-weight: 400;
+    color: var(--oxblood);
+  }
+  .hero .lede {
+    font-family: var(--serif);
+    font-size: clamp(15px, 1.5vw, 18px);
+    font-style: italic;
+    color: var(--ink-soft);
+    max-width: 480px;
+    margin: 22px auto 0;
+    line-height: 1.5;
+  }
+  .ornament {
+    color: var(--gold);
+    font-size: 14px;
+    letter-spacing: 0.4em;
+    margin-top: 18px;
+  }
+
+  /* ────────── Drop zone ────────── */
+  .stage { position: relative; }
+
+  .dropzone {
+    background: var(--paper-warm);
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+    padding: 64px 36px;
+    text-align: center;
+    cursor: pointer;
+    transition: transform .25s ease, border-color .25s ease, background .25s ease;
+    position: relative;
+    box-shadow:
+      0 1px 0 rgba(255,255,255,0.6) inset,
+      0 22px 60px -30px rgba(26, 20, 16, 0.35),
+      0 2px 4px rgba(26, 20, 16, 0.04);
+  }
+  .dropzone::before,
+  .dropzone::after {
+    content: "";
+    position: absolute;
+    inset: 8px;
+    border: 1px dashed var(--rule);
+    pointer-events: none;
+    border-radius: 1px;
+  }
+  .dropzone::after { inset: 14px; opacity: 0.4; }
+
+  .dropzone:hover {
+    border-color: var(--oxblood);
+    transform: translateY(-2px);
+  }
+  .dropzone.dragover {
+    background: #f8efdc;
+    border-color: var(--oxblood);
+    transform: scale(1.005);
+  }
+
+  .drop-icon {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 22px;
+    color: var(--oxblood);
+  }
+  .drop-title {
+    font-size: 30px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin-bottom: 8px;
+  }
+  .drop-title em { font-style: italic; color: var(--oxblood); }
+  .drop-sub {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-mute);
+    margin-bottom: 28px;
+  }
+  .browse-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--ink);
+    color: var(--paper);
+    border: none;
+    padding: 14px 32px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    cursor: pointer;
+    border-radius: 1px;
+    transition: background .2s, transform .15s;
+  }
+  .browse-btn:hover { background: var(--oxblood); transform: translateY(-1px); }
+  .browse-btn:active { transform: translateY(0); }
+
+  /* ────────── Steps row ────────── */
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+    margin-top: 56px;
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .step {
+    padding: 28px 24px;
+    border-right: 1px solid var(--rule);
+    text-align: left;
+  }
+  .step:last-child { border-right: none; }
+  .step .num {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 44px;
+    font-weight: 300;
+    color: var(--oxblood);
+    line-height: 1;
+    letter-spacing: -0.04em;
+  }
+  .step .lbl {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--ink-mute);
+    margin: 12px 0 8px;
+  }
+  .step .desc {
+    font-family: var(--serif);
+    font-size: 15px;
+    color: var(--ink-soft);
+    line-height: 1.5;
+  }
+  @media (max-width: 720px) {
+    .steps { grid-template-columns: 1fr; }
+    .step { border-right: none; border-bottom: 1px solid var(--rule); }
+    .step:last-child { border-bottom: none; }
+  }
+
+  /* ────────── Processing ────────── */
+  .processing {
+    background: var(--paper-warm);
+    border: 1px solid var(--rule);
+    padding: 48px 36px;
+    text-align: center;
+    border-radius: 2px;
+  }
+  .processing .label {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--oxblood);
+    margin-bottom: 14px;
+  }
+  .processing h2 {
+    font-weight: 300;
+    font-size: 38px;
+    font-style: italic;
+    letter-spacing: -0.02em;
+    margin-bottom: 28px;
+  }
+  .progress-track {
+    height: 2px;
+    background: var(--rule);
+    max-width: 520px;
+    margin: 0 auto 16px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--oxblood);
+    width: 0%;
+    transition: width .2s ease;
+  }
+  .progress-text {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.14em;
+    color: var(--ink-mute);
+  }
+  .progress-text .current { color: var(--ink); font-weight: 500; }
+
+  /* ────────── Viewer ────────── */
+  .viewer {
+    background: linear-gradient(180deg, #2a201a 0%, #1a1410 100%);
+    padding: 48px 24px 36px;
+    border-radius: 2px;
+    text-align: center;
+    color: var(--paper);
+    box-shadow:
+      0 30px 80px -20px rgba(26, 20, 16, 0.5),
+      0 4px 12px rgba(26, 20, 16, 0.1);
+  }
+  .viewer-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 32px;
+    padding: 0 8px;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .viewer-title {
+    font-family: var(--serif);
+    font-style: italic;
+    font-weight: 300;
+    font-size: 22px;
+    color: var(--paper);
+    text-align: left;
+  }
+  .viewer-meta {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    color: rgba(239, 230, 211, 0.5);
+  }
+
+  #flipbook-host {
+    display: flex;
+    justify-content: center;
+    margin: 0 auto;
+  }
+  #flipbook { display: block; }
+  .page {
+    background: #fff;
+    color: #000;
+    overflow: hidden;
+  }
+  .page img {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: cover;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
+  .controls {
+    margin-top: 30px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .ctrl-btn {
+    background: transparent;
+    color: var(--paper);
+    border: 1px solid rgba(239, 230, 211, 0.25);
+    padding: 10px 18px;
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    cursor: pointer;
+    border-radius: 1px;
+    transition: all .2s;
+  }
+  .ctrl-btn:hover {
+    background: rgba(239, 230, 211, 0.1);
+    border-color: var(--paper);
+  }
+  .ctrl-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .ctrl-btn.primary {
+    background: var(--paper);
+    color: var(--ink);
+    border-color: var(--paper);
+  }
+  .ctrl-btn.primary:hover { background: var(--paper-warm); }
+
+  .page-indicator {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 16px;
+    color: var(--paper);
+    min-width: 80px;
+    font-variant-numeric: tabular-nums;
+  }
+  .page-indicator .sep {
+    color: rgba(239, 230, 211, 0.4);
+    margin: 0 6px;
+  }
+
+  .actions {
+    margin-top: 24px;
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    flex-wrap: wrap;
+    padding-top: 24px;
+    border-top: 1px solid rgba(239, 230, 211, 0.12);
+  }
+
+  /* ────────── Errors / Info ────────── */
+  .toast {
+    position: fixed;
+    bottom: 28px;
+    left: 50%;
+    transform: translateX(-50%) translateY(80px);
+    background: var(--ink);
+    color: var(--paper);
+    padding: 14px 24px;
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    border-radius: 2px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.3);
+    transition: transform .35s cubic-bezier(.2,.8,.2,1);
+    z-index: 1000;
+    max-width: 92vw;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+  .toast.error { background: var(--oxblood-deep); }
+
+  /* ────────── Footer ────────── */
+  footer.colophon {
+    text-align: center;
+    margin-top: 64px;
+    padding-top: 24px;
+    border-top: 1px solid var(--rule);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--ink-mute);
+  }
+  footer.colophon .div { color: var(--gold); margin: 0 10px; }
+
+  /* ────────── Utility ────────── */
+  [hidden] { display: none !important; }
+
+  .fade-in { animation: fadeIn .5s ease; }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+</style>
+</head>
+<body>
+
+<div class="frame">
+
+  <!-- ───── Masthead ───── -->
+  <header class="masthead">
+    <div class="brand">
+      <span class="mark">Folio</span>
+      <span class="tag">A PDF → Flip Book Atelier</span>
+    </div>
+    <div class="edition">Vol. I · No. 1</div>
+  </header>
+
+  <!-- ───── Hero ───── -->
+  <section class="hero" id="hero">
+    <div class="kicker">— Browser-Native · No Server —</div>
+    <h1>Turn any PDF<br>into a <em>flippable</em> book.</h1>
+    <p class="lede">Drop a file. Watch the pages render. Read it like print, share it as a single HTML file. Everything happens on your device — no upload, no account, no fuss.</p>
+    <div class="ornament">❦   ✦   ❦</div>
+  </section>
+
+  <!-- ───── Stage ───── -->
+  <div class="stage">
+
+    <!-- 1. Drop zone -->
+    <section class="dropzone" id="dropzone">
+      <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 4 v16 a1 1 0 0 0 1 1 h14 a1 1 0 0 0 1 -1 V8 l-5 -4 H5 a1 1 0 0 0 -1 1 z"/>
+        <path d="M14 4 v4 h6"/>
+        <path d="M12 18 V11 M9 14 l3 -3 3 3"/>
+      </svg>
+      <div class="drop-title">Drop a PDF, or <em>browse</em> your files.</div>
+      <div class="drop-sub">Up to ~50 MB · processed locally in your browser</div>
+      <button class="browse-btn" id="browse-btn" type="button">
+        Choose a file
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M5 12h14M13 5l7 7-7 7"/>
+        </svg>
+      </button>
+      <input type="file" id="file-input" accept="application/pdf,.pdf" hidden>
+    </section>
+
+    <!-- 2. Processing -->
+    <section class="processing fade-in" id="processing" hidden>
+      <div class="label">— Rendering —</div>
+      <h2 id="processing-title">Composing your folio</h2>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <div class="progress-text">Page <span class="current" id="progress-current">0</span> of <span id="progress-total">0</span></div>
+    </section>
+
+    <!-- 3. Viewer -->
+    <section class="viewer fade-in" id="viewer" hidden>
+      <div class="viewer-head">
+        <div class="viewer-title" id="viewer-title">Untitled</div>
+        <div class="viewer-meta" id="viewer-meta">— Pages —</div>
+      </div>
+
+      <div id="flipbook-host">
+        <div id="flipbook"></div>
+      </div>
+
+      <div class="controls">
+        <button class="ctrl-btn" id="btn-first" title="First page (Home)">⏮ First</button>
+        <button class="ctrl-btn" id="btn-prev" title="Previous (←)">◀ Prev</button>
+        <span class="page-indicator">
+          <span id="page-cur">1</span><span class="sep">/</span><span id="page-total">1</span>
+        </span>
+        <button class="ctrl-btn" id="btn-next" title="Next (→)">Next ▶</button>
+        <button class="ctrl-btn" id="btn-last" title="Last page (End)">Last ⏭</button>
+      </div>
+
+      <div class="actions">
+        <button class="ctrl-btn primary" id="btn-download">⬇ Download HTML</button>
+        <button class="ctrl-btn" id="btn-fullscreen">⛶ Fullscreen</button>
+        <button class="ctrl-btn" id="btn-reset">↻ Open another</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- ───── Steps (only visible at start) ───── -->
+  <div class="steps" id="steps">
+    <div class="step">
+      <div class="num">01</div>
+      <div class="lbl">— Choose —</div>
+      <div class="desc">Pick a PDF from your device. Nothing is uploaded — your file never leaves the browser.</div>
+    </div>
+    <div class="step">
+      <div class="num">02</div>
+      <div class="lbl">— Render —</div>
+      <div class="desc">PDF.js rasterises each page into a crisp image, ready for the flip-book canvas.</div>
+    </div>
+    <div class="step">
+      <div class="num">03</div>
+      <div class="lbl">— Read or Share —</div>
+      <div class="desc">Flip through pages with realistic page-turn physics, or download a self-contained HTML file.</div>
+    </div>
+  </div>
+
+  <footer class="colophon">
+    Set in Fraunces &amp; IBM Plex Mono <span class="div">·</span>
+    Powered by PDF.js <span class="div">·</span>
+    Bound by StPageFlip
+  </footer>
+
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ════════════════════════════════════════════════════════════════
+  //   Folio · PDF → Flip Book
+  //   All conversion happens in this browser. No network calls
+  //   except for the CDN assets (PDF.js, StPageFlip, fonts).
+  // ════════════════════════════════════════════════════════════════
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+  // ── DOM
+  const $ = (id) => document.getElementById(id);
+  const dropzone  = $("dropzone");
+  const fileInput = $("file-input");
+  const browseBtn = $("browse-btn");
+  const hero      = $("hero");
+  const steps     = $("steps");
+  const processing = $("processing");
+  const viewer    = $("viewer");
+  const progressFill = $("progress-fill");
+  const progressCur  = $("progress-current");
+  const progressTot  = $("progress-total");
+  const processingTitle = $("processing-title");
+  const viewerTitle = $("viewer-title");
+  const viewerMeta  = $("viewer-meta");
+  const pageCur = $("page-cur");
+  const pageTot = $("page-total");
+  const toast   = $("toast");
+
+  // ── State
+  let pageFlip = null;
+  let currentDocName = "flipbook";
+  let lastPages = [];      // [{src, w, h}]
+  let lastDims  = { w: 500, h: 700 };
+
+  // ── Toast
+  function showToast(msg, isError = false, ms = 3500) {
+    toast.textContent = msg;
+    toast.classList.toggle("error", isError);
+    toast.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => toast.classList.remove("show"), ms);
+  }
+
+  // ── File pick
+  browseBtn.addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+  dropzone.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    if (f) handleFile(f);
+    fileInput.value = "";  // reset
+  });
+
+  // ── Drag & drop (whole page)
+  ;["dragenter", "dragover"].forEach(ev =>
+    document.addEventListener(ev, (e) => {
+      e.preventDefault();
+      if (e.dataTransfer.types.includes("Files")) dropzone.classList.add("dragover");
+    })
+  );
+  ;["dragleave", "dragend", "drop"].forEach(ev =>
+    document.addEventListener(ev, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+    })
+  );
+  document.addEventListener("drop", (e) => {
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+
+  // ── Main conversion
+  async function handleFile(file) {
+    if (!file.type.includes("pdf") && !file.name.toLowerCase().endsWith(".pdf")) {
+      showToast("That doesn't look like a PDF.", true);
+      return;
+    }
+    if (file.size > 80 * 1024 * 1024) {
+      showToast("File is larger than 80 MB — your browser may struggle.", true, 4500);
+    }
+
+    currentDocName = file.name.replace(/\.pdf$/i, "").trim() || "flipbook";
+
+    dropzone.hidden = true;
+    hero.hidden = true;
+    steps.hidden = true;
+    viewer.hidden = true;
+    processing.hidden = false;
+    processingTitle.textContent = "Reading the manuscript";
+    progressFill.style.width = "0%";
+    progressCur.textContent = "0";
+    progressTot.textContent = "—";
+
+    try {
+      const buf = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const total = pdf.numPages;
+      progressTot.textContent = total;
+      processingTitle.textContent = "Composing your folio";
+
+      // Target ~1.5x device pixel ratio for crisp pages without huge memory
+      const SCALE = 1.6;
+      const pages = [];
+      let firstW = 500, firstH = 700;
+
+      for (let i = 1; i <= total; i++) {
+        progressCur.textContent = i;
+        progressFill.style.width = (i / total * 100).toFixed(1) + "%";
+
+        const page = await pdf.getPage(i);
+        const viewport = page.getViewport({ scale: SCALE });
+        const canvas = document.createElement("canvas");
+        canvas.width  = Math.round(viewport.width);
+        canvas.height = Math.round(viewport.height);
+        const ctx = canvas.getContext("2d");
+        // White background under transparent PDFs
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({ canvasContext: ctx, viewport }).promise;
+
+        if (i === 1) {
+          const ratio = canvas.height / canvas.width;
+          firstW = 500;
+          firstH = Math.max(200, Math.round(firstW * ratio));
+        }
+
+        const src = canvas.toDataURL("image/jpeg", 0.85);
+        pages.push({ src, w: canvas.width, h: canvas.height });
+
+        // Let the UI breathe between heavy pages
+        await new Promise(r => setTimeout(r, 0));
+
+        // Free canvas memory eagerly
+        canvas.width = 0; canvas.height = 0;
+      }
+
+      lastPages = pages;
+      lastDims  = { w: firstW, h: firstH };
+      processing.hidden = true;
+      viewer.hidden = false;
+      buildFlipBook(pages, firstW, firstH, currentDocName, total);
+    } catch (err) {
+      console.error(err);
+      processing.hidden = true;
+      dropzone.hidden = false;
+      hero.hidden = false;
+      steps.hidden = false;
+      showToast("Couldn't read that PDF: " + (err.message || err), true, 5000);
+    }
+  }
+
+  // ── Build flipbook
+  function buildFlipBook(pages, w, h, name, total) {
+    const fb = $("flipbook");
+    fb.innerHTML = pages.map(p =>
+      `<div class="page"><img src="${p.src}" alt=""></div>`
+    ).join("");
+
+    if (pageFlip) { try { pageFlip.destroy(); } catch (_) {} pageFlip = null; }
+
+    pageFlip = new St.PageFlip(fb, {
+      width: w,
+      height: h,
+      size: "stretch",
+      minWidth:  280,  maxWidth: 1100,
+      minHeight: 380,  maxHeight: 1500,
+      maxShadowOpacity: 0.5,
+      showCover: true,
+      mobileScrollSupport: false,
+      drawShadow: true,
+      flippingTime: 650,
+      usePortrait: true,
+    });
+    pageFlip.loadFromHTML(document.querySelectorAll(".page"));
+
+    viewerTitle.textContent = name;
+    viewerMeta.textContent = "— " + total + " Page" + (total === 1 ? "" : "s") + " —";
+    pageTot.textContent = total;
+    pageCur.textContent = 1;
+    pageFlip.on("flip", e => { pageCur.textContent = (e.data + 1); });
+  }
+
+  // ── Controls
+  $("btn-prev").onclick  = () => pageFlip && pageFlip.flipPrev();
+  $("btn-next").onclick  = () => pageFlip && pageFlip.flipNext();
+  $("btn-first").onclick = () => pageFlip && pageFlip.flip(0);
+  $("btn-last").onclick  = () => pageFlip && pageFlip.flip(pageFlip.getPageCount() - 1);
+  $("btn-fullscreen").onclick = () => {
+    const el = $("flipbook-host");
+    if (!document.fullscreenElement) el.requestFullscreen && el.requestFullscreen();
+    else document.exitFullscreen && document.exitFullscreen();
+  };
+  $("btn-reset").onclick = () => {
+    if (pageFlip) { try { pageFlip.destroy(); } catch (_) {} pageFlip = null; }
+    lastPages = [];
+    viewer.hidden = true;
+    dropzone.hidden = false;
+    hero.hidden = false;
+    steps.hidden = false;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  // ── Keyboard nav
+  document.addEventListener("keydown", (e) => {
+    if (!pageFlip || viewer.hidden) return;
+    if (e.target && /input|textarea/i.test(e.target.tagName)) return;
+    if (e.key === "ArrowLeft")  pageFlip.flipPrev();
+    if (e.key === "ArrowRight") pageFlip.flipNext();
+    if (e.key === "Home")       pageFlip.flip(0);
+    if (e.key === "End")        pageFlip.flip(pageFlip.getPageCount() - 1);
+    if (e.key === "f" || e.key === "F") $("btn-fullscreen").click();
+  });
+
+  // ── Download standalone HTML
+  $("btn-download").onclick = () => {
+    if (!lastPages.length) return;
+    const safeName = currentDocName.replace(/[^a-z0-9-_ ]/gi, "_").trim() || "flipbook";
+    const pagesHtml = lastPages
+      .map(p => `<div class="page"><img src="${p.src}" alt=""></div>`)
+      .join("\n      ");
+
+    const html = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${escapeHtml(safeName)}</title>
+<script src="https://cdn.jsdelivr.net/npm/page-flip@2.0.7/dist/js/page-flip.browser.js"><\/script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Georgia,serif;background:linear-gradient(180deg,#2a201a,#1a1410);min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;color:#efe6d3}
+h1{font-style:italic;font-weight:300;margin-bottom:20px;font-size:clamp(20px,3vw,28px)}
+#wrap{background:rgba(0,0,0,.25);padding:18px;border-radius:4px;box-shadow:0 30px 60px rgba(0,0,0,.55)}
+.page{background:#fff;overflow:hidden}
+.page img{width:100%;height:100%;display:block;object-fit:cover;-webkit-user-drag:none;user-select:none}
+.ctrls{margin-top:22px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
+button{background:transparent;color:#efe6d3;border:1px solid rgba(239,230,211,.3);padding:9px 18px;font:500 11px ui-monospace,monospace;letter-spacing:.16em;text-transform:uppercase;cursor:pointer;border-radius:1px;transition:.2s}
+button:hover{background:rgba(239,230,211,.1)}
+#info{font-style:italic;min-width:80px;text-align:center;font-variant-numeric:tabular-nums}
+.hint{margin-top:14px;opacity:.5;font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+</style></head><body>
+<h1>${escapeHtml(safeName)}</h1>
+<div id="wrap"><div id="fb">
+      ${pagesHtml}
+</div></div>
+<div class="ctrls">
+  <button id="first">⏮</button><button id="prev">◀ Prev</button>
+  <span id="info">1 / ${lastPages.length}</span>
+  <button id="next">Next ▶</button><button id="last">⏭</button>
+</div>
+<p class="hint">Click page corners · ← → to flip</p>
+<script>
+(function(){
+  var el=document.getElementById("fb");
+  var f=new St.PageFlip(el,{width:${lastDims.w},height:${lastDims.h},size:"stretch",
+    minWidth:280,maxWidth:1100,minHeight:380,maxHeight:1500,
+    maxShadowOpacity:.5,showCover:true,drawShadow:true,flippingTime:650});
+  f.loadFromHTML(document.querySelectorAll(".page"));
+  var info=document.getElementById("info");
+  function upd(){info.textContent=(f.getCurrentPageIndex()+1)+" / "+f.getPageCount();}
+  f.on("flip",upd);upd();
+  document.getElementById("prev").onclick=function(){f.flipPrev()};
+  document.getElementById("next").onclick=function(){f.flipNext()};
+  document.getElementById("first").onclick=function(){f.flip(0)};
+  document.getElementById("last").onclick=function(){f.flip(f.getPageCount()-1)};
+  document.addEventListener("keydown",function(e){
+    if(e.key==="ArrowLeft")f.flipPrev();
+    if(e.key==="ArrowRight")f.flipNext();
+    if(e.key==="Home")f.flip(0);
+    if(e.key==="End")f.flip(f.getPageCount()-1);
+  });
+})();
+<\/script></body></html>`;
+
+    const blob = new Blob([html], { type: "text/html" });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href = url;
+    a.download = safeName + "_flipbook.html";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("Downloaded — open it anywhere, no internet needed (except the CDN script).");
+  };
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => (
+      { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]
+    ));
+  }
+</script>
+
+</body>
+</html>
